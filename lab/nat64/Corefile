@@ -1,0 +1,14 @@
+# DNS64 (RFC 6147): names that only have an A record get a synthesized AAAA
+# inside fd00:6464::/96 (network-specific ULA prefix, RFC 6052), so an IPv6-only client can reach them through NAT64.
+# CoreDNS only synthesizes for clients that ask over IPv6 (add "allow_ipv4" inside
+# the dns64 block to test it from an IPv4 client).
+.:53 {
+    dns64 {
+        prefix fd00:6464::/96
+    }
+    hosts {
+        198.51.100.200 server.lab
+        198.51.100.201 server2.lab
+    }
+    log
+}

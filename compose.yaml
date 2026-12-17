@@ -1,0 +1,149 @@
+# CGNAT lab. No container can reach the real internet (see the note above the
+# networks section) and nothing is published on the host. All NAT happens inside
+# the containers; the host only bridges Ethernet frames.
+#
+#   a1, a2 --lan1--> cpe1 --\                                  /-- server  .200
+#                             >--access 100.64.0.0/24--> cgn --inet--
+#   b1 -----lan2--> cpe2 --/        (RFC 6598 space)    .254    \-- server2 .201
+#   c1 -----lan3--> cpe3 ------------------------------------inet (public .13, no CGN)
+#
+#   (profile nat64)  v6c --v6net (IPv6 only)--> nat64 (tayga + NAT44) --inet .64
+#                    dns64 (CoreDNS, DNS64) on v6net
+name: cgnat-lab
+
+x-nomasq: &nomasq
+  com.docker.network.bridge.enable_ip_masquerade: "false"
+  com.docker.network.bridge.gateway_mode_ipv4: nat-unprotected
+  com.docker.network.bridge.gateway_mode_ipv6: nat-unprotected
+
+x-node: &node
+  image: cgnat-lab:1
+  pull_policy: never          # built locally by scripts/00-up.sh
+  init: true
+  cap_add: [NET_ADMIN, NET_RAW]
+  volumes: ["./lab:/lab:ro"]
+  labels: { lab: cgnat-lab }
+
+x-router: &router
+  <<: *node
+  sysctls:
+    net.ipv4.ip_forward: "1"
+
+services:
+  # ---- subscribers behind CGN (NAT444) ----
+  a1:
+    <<: *node
+    hostname: a1
+    command: ["sh", "/lab/roles/client.sh", "192.168.1.254"]
+    networks: { lan1: { ipv4_address: 192.168.1.10 } }
+  a2:
+    <<: *node
+    hostname: a2
+    command: ["sh", "/lab/roles/client.sh", "192.168.1.254"]
+    networks: { lan1: { ipv4_address: 192.168.1.11 } }
+  cpe1:
+    <<: *router
+    hostname: cpe1
+    command: ["sh", "/lab/roles/cpe.sh", "192.168.1.", "100.64.0.", "100.64.0.254", "8080=192.168.1.10:8080"]
+    networks:
+      lan1: { ipv4_address: 192.168.1.254 }
+      access: { ipv4_address: 100.64.0.11 }
+  b1:
+    <<: *node
+    hostname: b1
+    command: ["sh", "/lab/roles/client.sh", "192.168.2.254"]
+    networks: { lan2: { ipv4_address: 192.168.2.10 } }
+  cpe2:
+    <<: *router
+    hostname: cpe2
+    command: ["sh", "/lab/roles/cpe.sh", "192.168.2.", "100.64.0.", "100.64.0.254"]
+    networks:
+      lan2: { ipv4_address: 192.168.2.254 }
+      access: { ipv4_address: 100.64.0.12 }
+
+  # ---- subscriber with its own public IPv4 (single NAT, for comparison) ----
+  c1:
+    <<: *node
+    hostname: c1
+    command: ["sh", "/lab/roles/client.sh", "192.168.3.254"]
+    networks: { lan3: { ipv4_address: 192.168.3.10 } }
+  cpe3:
+    <<: *router
+    hostname: cpe3
+    command: ["sh", "/lab/roles/cpe.sh", "192.168.3.", "198.51.100.", "-", "8080=192.168.3.10:8080"]
+    networks:
+      lan3: { ipv4_address: 192.168.3.254 }
+      inet: { ipv4_address: 198.51.100.13 }
+
+  # ---- operator ----
+  cgn:
+    <<: *router
+    hostname: cgn
+    command: ["sh", "/lab/roles/cgn.sh"]
+    networks:
+      access: { ipv4_address: 100.64.0.254 }
+      inet: { ipv4_address: 198.51.100.254 }
+
+  # ---- "internet" ----
+  server:
+    <<: *node
+    hostname: server
+    command: ["sh", "/lab/roles/server.sh", "server", "198.51.100.201"]
+    networks: { inet: { ipv4_address: 198.51.100.200 } }
+  server2:
+    <<: *node
+    hostname: server2
+    command: ["sh", "/lab/roles/server.sh", "server2", "198.51.100.200"]
+    networks: { inet: { ipv4_address: 198.51.100.201 } }
+
+  # ---- stage 5: IPv6-only client, NAT64 + DNS64 (docker compose --profile nat64 ...) ----
+  nat64:
+    <<: *node
+    profiles: [nat64]
+    hostname: nat64
+    command: ["sh", "/lab/roles/nat64.sh"]
+    devices: ["/dev/net/tun:/dev/net/tun"]
+    sysctls:
+      net.ipv4.ip_forward: "1"
+      net.ipv6.conf.all.disable_ipv6: "0"
+      net.ipv6.conf.all.forwarding: "1"
+    networks:
+      v6net: { ipv6_address: "fd00:64::254" }
+      inet: { ipv4_address: 198.51.100.64 }
+  dns64:
+    image: coredns/coredns:1.11.3
+    profiles: [nat64]
+    command: ["-conf", "/lab/nat64/Corefile"]
+    volumes: ["./lab:/lab:ro"]
+    labels: { lab: cgnat-lab }
+    networks:
+      v6net: { ipv6_address: "fd00:64::53" }
+  v6c:
+    <<: *node
+    profiles: [nat64]
+    hostname: v6c
+    command: ["sh", "/lab/roles/v6client.sh"]
+    sysctls:
+      net.ipv6.conf.all.disable_ipv6: "0"
+    networks:
+      v6net: { ipv6_address: "fd00:64::10" }
+
+networks:
+  # Why not "internal: true"? On hosts where the br_netfilter module is loaded,
+  # Docker's rules for internal networks drop every forwarded packet whose source
+  # or destination is outside that network's own subnet, and a routed lab is made
+  # of exactly such packets. Instead the lab is cut off from the real internet by:
+  #   1. enable_ip_masquerade=false: the host never NATs lab traffic outwards, and
+  #   2. every role script replaces or deletes the default route Docker gives the
+  #      container (via the host's x.x.x.1), so nothing is routed to the host.
+  # scripts/check-isolation.sh verifies both.
+  lan1:   { driver_opts: *nomasq, ipam: { config: [{ subnet: 192.168.1.0/24 }] } }
+  lan2:   { driver_opts: *nomasq, ipam: { config: [{ subnet: 192.168.2.0/24 }] } }
+  lan3:   { driver_opts: *nomasq, ipam: { config: [{ subnet: 192.168.3.0/24 }] } }
+  access: { driver_opts: *nomasq, ipam: { config: [{ subnet: 100.64.0.0/24 }] } }
+  inet:   { driver_opts: *nomasq, ipam: { config: [{ subnet: 198.51.100.0/24 }] } }
+  v6net:
+    driver_opts: *nomasq
+    enable_ipv6: true
+    enable_ipv4: false        # IPv6-only network; needs Docker Engine 28+ / Compose 2.33+
+    ipam: { config: [{ subnet: "fd00:64::/64" }] }
