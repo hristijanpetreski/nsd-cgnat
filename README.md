@@ -152,9 +152,12 @@ include stage 5). Each report lands in `results/`, overwriting the previous run.
 
 ## 4. Experiments
 
-The expected results below are from a run on 2026-12-13 in Claude's cloud environment
-(Docker 29.10.1). Port numbers chosen by the kernel will differ on your machine; the
-patterns should not.
+The expected results for experiments 1 to 4 below are from a run on 2026-12-13 in Claude's
+cloud environment (Docker 29.10.1, stand-in image). The full lab, with the Debian image from
+`image/Dockerfile`, was then run on 2026-12-17 on a Debian VM (Docker 29.10.2): experiments
+0 to 4 gave the same results apart from kernel-chosen port numbers, and experiment 5 passed.
+Those reports are in `results/`. Port numbers will differ on your machine; the patterns
+should not.
 
 ### Experiment 1: two-layer translation (NAT444)
 
@@ -368,14 +371,25 @@ What the script runs on v6c, and what to expect:
 | Command | Expected |
 |---|---|
 | `ip -br addr` | only IPv6 addresses (fd00:64::10 and a link-local fe80::) |
-| `dig +short AAAA server.lab` | `64:ff9b::c633:64c8`, i.e. 198.51.100.200 (hex c6.33.64.c8) inside the RFC 6052 prefix, synthesized by DNS64 (RFC 6147) |
-| `ping -6 -c 3 server.lab` | replies from 64:ff9b::c633:64c8 |
+| `dig +short AAAA server.lab` | `fd00:6464::c633:64c8`, i.e. 198.51.100.200 (hex c6.33.64.c8) inside the lab's network-specific prefix fd00:6464::/96 (RFC 6052), synthesized by DNS64 (RFC 6147) |
+| `ping -6 -c 3 server.lab` | replies from fd00:6464::c633:64c8 |
 | `curl http://server.lab/` | `client=198.51.100.64:<port> server=server`: the IPv4 server only ever sees the NAT64 box |
 | `traceroute -6 -n server.lab` on v6c, `cat /var/lib/tayga/dynamic.map` and `conntrack -L -p tcp` on nat64 | the path, the IPv6 → pool mapping, and the NAT44 step |
 
-I could check the DNS64 part only (it returned `64:ff9b::c633:64c8` for server.lab when queried
-over IPv4 with `allow_ipv4` added). The rest has not run yet because the kernel in my
-environment has IPv6 compiled out. **Please run this stage and send me `results/50-nat64.md`.**
+Verified on 2026-12-17 (Debian VM, Docker 29.10.2): ping 3/3 to `fd00:6464::c633:64c8`, the
+server saw `198.51.100.64`, and conntrack on nat64 showed the pool address `192.168.255.114`
+being masqueraded. `dynamic.map` may still show only its comment header, because tayga writes
+that file to disk only every few minutes; the conntrack entry shows the pool address anyway.
+
+**Why the lab does not use the well-known prefix 64:ff9b::/96.** RFC 6052 (section 3.1) says
+the well-known prefix MUST NOT be used to represent non-global IPv4 addresses, and the lab's
+"internet" 198.51.100.0/24 is a documentation block (TEST-NET-2, RFC 5737). Tayga enforces
+this and answers with ICMPv6 "no route", so the first VM run failed at exactly this point. The
+Debian tayga (0.9.2) has no option to switch the check off, and it refuses the RFC 8215
+local-use prefix 64:ff9b:1::/48 as a reserved address. The lab therefore uses
+fd00:6464::/96, a network-specific prefix (RFC 6052, section 2.2) taken from the unique local
+address range fd00::/8 (RFC 4193). A real operator translating to public IPv4 addresses would
+normally use 64:ff9b::/96.
 
 ---
 
@@ -458,7 +472,8 @@ results/                  the Markdown reports
 - RFC 4787: NAT Behavioral Requirements for Unicast UDP (mapping 4.1, filtering 5, hairpinning 6; REQ-1, REQ-8, REQ-9).
 - RFC 5737: IPv4 Address Blocks Reserved for Documentation (198.51.100.0/24).
 - RFC 5780: NAT Behavior Discovery Using STUN.
-- RFC 6052: IPv6 Addressing of IPv4/IPv6 Translators (64:ff9b::/96).
+- RFC 4193: Unique Local IPv6 Unicast Addresses (fd00::/8, used for the lab's NAT64 prefix).
+- RFC 6052: IPv6 Addressing of IPv4/IPv6 Translators (well-known prefix 64:ff9b::/96, section 2.1; network-specific prefixes, section 2.2; restriction on non-global IPv4, section 3.1).
 - RFC 6146: Stateful NAT64.
 - RFC 6147: DNS64.
 - RFC 6598: IANA-Reserved IPv4 Prefix for Shared Address Space (100.64.0.0/10).
@@ -466,3 +481,4 @@ results/                  the Markdown reports
 - RFC 6888: Common Requirements for Carrier-Grade NATs (REQ-4, REQ-7, REQ-9, REQ-11, REQ-12).
 - RFC 7422: Deterministic Address Mapping to Reduce Logging in Carrier-Grade NAT Deployments.
 - RFC 7915: IP/ICMP Translation Algorithm.
+- RFC 8215: Local-Use IPv4/IPv6 Translation Prefix (64:ff9b:1::/48).
