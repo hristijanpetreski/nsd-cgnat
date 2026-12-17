@@ -5,6 +5,9 @@ The lab builds a small ISP inside Docker: home routers (CPE), a carrier-grade NA
 "internet" servers and an IPv6-only corner with NAT64. Each experiment is one script that
 prints its steps and saves a Markdown report with a summary table to `results/`.
 
+The measurements on a real A1 line (the paper's case study), with their guide, scripts and
+results, are in [`a1-real-link/`](a1-real-link/README.md).
+
 | # | Script | What it shows | Paper chapter |
 |---|---|---|---|
 | 0 | `check-isolation.sh` | the lab cannot reach the real internet | 5 (method) |
@@ -464,6 +467,7 @@ lab/nat64/tayga.conf      NAT64 translator configuration
 lab/nat64/Corefile        DNS64 server configuration
 scripts/                  one script per experiment, plus 00-up, run-all, check-isolation and 99-cleanup
 results/                  the Markdown reports
+a1-real-link/             guide, scripts and results of the measurements on a real A1 line
 ```
 
 ## 8. References
@@ -471,6 +475,7 @@ results/                  the Markdown reports
 - RFC 1918: Address Allocation for Private Internets.
 - RFC 4787: NAT Behavioral Requirements for Unicast UDP (mapping 4.1, filtering 5, hairpinning 6; REQ-1, REQ-8, REQ-9).
 - RFC 5737: IPv4 Address Blocks Reserved for Documentation (198.51.100.0/24).
+- RFC 5382: NAT Behavioral Requirements for TCP (REQ-5, idle timeout of at least 2 h 4 min; used in a1-real-link/).
 - RFC 5780: NAT Behavior Discovery Using STUN.
 - RFC 4193: Unique Local IPv6 Unicast Addresses (fd00::/8, used for the lab's NAT64 prefix).
 - RFC 6052: IPv6 Addressing of IPv4/IPv6 Translators (well-known prefix 64:ff9b::/96, section 2.1; network-specific prefixes, section 2.2; restriction on non-global IPv4, section 3.1).
