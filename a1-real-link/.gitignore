@@ -1,0 +1,5 @@
+# real addresses live here, never in git
+.env
+# test output written next to the runners (contains real public IPs)
+scripts/phase4-*/
+scripts/phase4b-*/
